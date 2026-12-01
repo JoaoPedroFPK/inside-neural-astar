@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from glob import glob
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import torch
 
@@ -239,3 +239,83 @@ def run_astar_module(
         obstacles_maps,
         store_intermediate_results,
     )
+
+
+@torch.no_grad()
+def encoder_activations(
+    planner: NeuralAstar,
+    map_designs: torch.Tensor,
+    start_maps: torch.Tensor,
+    goal_maps: torch.Tensor,
+) -> List[Tuple[str, torch.Tensor]]:
+    """Every intermediate stage of the encoder, from input to cost map.
+
+    The ``CNN`` encoder is a plain stack of blocks, each a 3 x 3 convolution,
+    a batch norm and a ReLU, except the last block, which has no ReLU; a
+    sigmoid (times a constant, 1 for the shipped model) turns its output into
+    the cost map (`neural_astar/planner/encoder.py:33-35, 72-79`). Running the
+    stack module by module exposes each block's output, so the formation of the
+    cost map can be shown stage by stage.
+
+    Args:
+        planner: A `NeuralAstar` whose encoder is a ``CNN`` (an
+            ``nn.Sequential`` of conv / batch-norm / ReLU modules).
+        map_designs: ``(B, 1, H, W)`` binary maps, ``1`` = free.
+        start_maps: ``(B, 1, H, W)`` one-hot start maps.
+        goal_maps: ``(B, 1, H, W)`` one-hot goal maps.
+
+    Returns:
+        list[tuple[str, torch.Tensor]]: In order: ``("input", x)`` with the
+        stacked encoder input, ``("block1", ...)`` .. ``("blockK", ...)``
+        after each ReLU, ``("logit", ...)`` the last block's output before the
+        sigmoid, and ``("cost", ...)``, equal to `encode_cost_map`.
+
+    Raises:
+        TypeError: If the encoder is not a sequential stack (e.g. the U-Net).
+    """
+    model = planner.encoder.model
+    if not isinstance(model, torch.nn.Sequential):
+        raise TypeError("stage-by-stage activations need the sequential CNN encoder")
+    x = map_designs
+    if "+" in planner.encoder_input:
+        x = torch.cat((x, start_maps + goal_maps), dim=1)
+    stages: List[Tuple[str, torch.Tensor]] = [("input", x)]
+    block = 0
+    for module in model:
+        x = module(x)
+        if isinstance(module, torch.nn.ReLU):
+            block += 1
+            stages.append((f"block{block}", x))
+    stages.append(("logit", x))
+    stages.append(("cost", torch.sigmoid(x) * planner.encoder.const))
+    return stages
+
+
+def expansion_order(output: AstarOutput) -> List[Tuple[int, int]]:
+    """The cells a search expanded, in the order it expanded them.
+
+    With ``store_intermediate_results=True`` the differentiable A* module
+    records, at every step, the one-hot map of the node it selects
+    (`neural_astar/planner/differentiable_astar.py:210-216`) and, last, the
+    final path. The selected nodes, in order, are the expansion order; their
+    set equals the module's ``histories``.
+
+    Args:
+        output: The module's output for a one-instance batch, run with
+            ``store_intermediate_results=True``.
+
+    Returns:
+        list[tuple[int, int]]: ``(row, col)`` of each expanded cell, first first.
+
+    Raises:
+        ValueError: If the output holds no intermediate results.
+    """
+    steps = output.intermediate_results
+    if not steps:
+        raise ValueError("run the search with store_intermediate_results=True")
+    width = steps[0]["paths"].shape[-1]
+    order = []
+    for step in steps[:-1]:   # the last entry is the backtracked path
+        index = int(step["paths"][0, 0].flatten().argmax())
+        order.append((index // width, index % width))
+    return order

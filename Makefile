@@ -98,8 +98,8 @@ gradient:  ## PLAN.md step 13: gradient-guided flip attack vs random pool and sw
 adaptive:  ## PLAN.md step 13: detector-aware attack on step 12's surviving claim (~30 min)
 	$(PY) scripts/adaptive_attack.py
 
-demo:  ## browser demo at http://127.0.0.1:8765: attacks, surrogates, attribution, probes, rotation and shortcut sabotage, step overview (MAP=63, DETECTOR=1 adds the tamper detector, WARCRAFT=1 opens on terrain maps)
-	$(PY) scripts/demo.py --map $(or $(MAP),0) $(if $(DETECTOR),--detector,) $(if $(WARCRAFT),--warcraft,)
+demo:  ## browser demo at http://127.0.0.1:8765: attacks, surrogates, attribution, probes, rotation and shortcut sabotage, a drawing board for any grid, step overview (MAP=63, DETECTOR=1 adds the tamper detector, WARCRAFT=1 opens on terrain maps, DRAW=1 on the drawing board)
+	$(PY) scripts/demo.py --map $(or $(MAP),0) $(if $(DETECTOR),--detector,) $(if $(WARCRAFT),--warcraft,) $(if $(DRAW),--draw,)
 
 symmetry:  ## notebook 02: rotation symmetry on the 100 test mazes, executed in place (needs jupyter in .venv)
 	$(PY) -m jupyter nbconvert --to notebook --execute --inplace notebooks/02_symmetry.ipynb
