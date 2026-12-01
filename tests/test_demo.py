@@ -233,3 +233,51 @@ def test_warcraft_probe_control_matches_step_11() -> None:
     rc = (5, 5)
     w.paint(rc, float(w.weights[rc]))
     assert "Same terrain" in w.message and w.view["explain"] is not None
+
+
+def test_encoder_stages_end_in_the_cost_map_and_search_order_matches_history(pretrained_planner, test_split) -> None:
+    """The stage-by-stage encoder ends in exactly the cost map, and the expansion order is the history."""
+    import torch
+
+    from src.planner import encode_cost_map, encoder_activations, expansion_order, run_astar_module
+
+    maps, starts, goals = test_split.instance(4).to_tensors()
+    stages = encoder_activations(pretrained_planner, maps, starts, goals)
+    names = [k for k, _ in stages]
+    assert names == ["input", "block1", "block2", "block3", "block4", "logit", "cost"]
+    assert torch.allclose(stages[-1][1], encode_cost_map(pretrained_planner, maps, starts, goals))
+    out = run_astar_module(pretrained_planner, stages[-1][1], starts, goals, maps, store_intermediate_results=True)
+    order = expansion_order(out)
+    expanded = {tuple(int(v) for v in rc) for rc in np.argwhere(out.histories[0, 0].numpy() > 0)}
+    assert len(order) == len(set(order)) and set(order) == expanded
+
+
+def test_draw_board_runs_any_valid_drawing_and_refuses_bad_ones(pretrained_planner, test_split) -> None:
+    """A drawn grid runs at every offered size; invalid or cut-off drawings keep the last result."""
+    from scripts.demo_draw import SIZES, DrawState
+    from src.exact_solver import solve_astar, solve_dijkstra
+
+    board = DrawState(pretrained_planner, test_split)
+    for size in SIZES:
+        board.new(size, "random")
+        r = board.result
+        m = np.array(r["grid"], dtype=np.float32)
+        s, g = tuple(r["start"]), tuple(r["goal"])
+        assert r["n"] == size and r["optimal"]["moves"] == solve_dijkstra(m, s, g).cost
+        assert r["classical"]["expanded"] == solve_astar(m, s, g).expansions
+        assert r["neural"]["moves"] >= r["optimal"]["moves"]
+        assert [tuple(rc) for rc in r["neural"]["route"]][::len(r["neural"]["route"]) - 1] == [s, g]
+    before = board.result
+    walled = np.ones((16, 16), dtype=int)
+    walled[:, 8] = 0
+    for grid, start, goal in [(walled.tolist(), [0, 0], [0, 15]),           # goal cut off
+                              ([[1] * 16] * 15, [0, 0], [1, 1]),            # not square
+                              ([[1] * 20] * 20, [0, 0], [1, 1]),            # size not offered
+                              ([[1] * 16] * 16, [3, 3], [3, 3]),            # start == goal
+                              ([[1] * 16] * 16, [0, 16], [1, 1])]:          # off the grid
+        assert not board.run(grid, start, goal)
+        assert board.result is before
+    walled[5, 8] = 1
+    walled[2, 2] = 0
+    assert board.run(walled.tolist(), [2, 2], [0, 15])   # a start on a wall is freed
+    assert board.result["grid"][2][2] == 1 and [5, 8] in board.result["neural"]["route"]

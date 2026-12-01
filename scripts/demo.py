@@ -33,6 +33,11 @@ Two robustness tests (notebooks 02 and 03) are live too:
   flip near the gate that never closes it and never stops it being the
   shortest way, chosen to push Neural A* round the long way.
 
+A drawing board (*Draw your own*, `scripts/demo_draw.py`) takes any square
+grid painted in the page, from 16 x 16 to 64 x 64, runs the pretrained planner
+on it and shows every stage: the output of each convolution block, the
+guidance map, and both searches expansion by expansion.
+
 An overview page lists every step of the project with the method it used and
 its headline result, with a link into the live view that shows it.
 
@@ -87,6 +92,7 @@ from src.symmetry import (  # noqa: E402
     rotate_rc,
     summarize_rotations,
 )
+from scripts.demo_draw import DrawState  # noqa: E402
 from scripts.demo_explain import MazeExplainer, WarcraftExplainer  # noqa: E402
 
 TOL = 1e-6
@@ -955,6 +961,7 @@ class Demo:
         self.maze = maze
         self.seed = seed
         self.warcraft: Optional[WarcraftState] = None
+        self.draw: Optional[DrawState] = None
         self.mode = "maze"
         self.warcraft_error = ""
 
@@ -963,6 +970,8 @@ class Demo:
         mode = mode or self.mode
         if mode == "warcraft" and self.warcraft is not None:
             return self.warcraft.snapshot()
+        if mode == "draw" and self.draw is not None:
+            return self.draw.snapshot()
         out = snapshot(self.maze)
         out["mode"] = "maze"
         if self.warcraft_error:
@@ -988,9 +997,14 @@ class Demo:
                 except Exception as error:  # noqa: BLE001 - shown on the page instead of dropping the request
                     self.warcraft_error = f"WarCraft could not start: {error!r}"
                     return
-            self.mode = "warcraft" if arg == "warcraft" else "maze"
+            if arg == "draw" and self.draw is None:
+                self.draw = DrawState(self.maze.planner, self.maze.split, self.seed)
+            self.mode = arg if arg in ("warcraft", "draw") else "maze"
             return self.mode
         mode = mode or self.mode
+        if mode == "draw" and self.draw is not None:
+            self.draw.apply(name, arg)
+            return "draw"
         if mode != "warcraft" or self.warcraft is None:
             apply_action(self.maze, name, arg)
             return "maze"
@@ -1072,7 +1086,8 @@ def make_server(state: "Demo", port: int):
                 mode = request.get("mode")
                 mode = state.apply(request.get("name", ""), request.get("arg"), mode)
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as error:
-                target = state.warcraft if mode == "warcraft" and state.warcraft else state.maze
+                target = (state.warcraft if mode == "warcraft" and state.warcraft
+                          else state.draw if mode == "draw" and state.draw else state.maze)
                 target.message = f"could not do that: {error}"
             self._send(json.dumps(json_safe(state.snapshot(mode)), allow_nan=False).encode(), "application/json")
 
@@ -1092,6 +1107,7 @@ def main() -> int:
     parser.add_argument("--detector", action="store_true",
                         help="show step 12's tamper detector (fitted once, ~1 min, then cached)")
     parser.add_argument("--warcraft", action="store_true", help="open on the WarCraft terrain maps")
+    parser.add_argument("--draw", action="store_true", help="open on the drawing board")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     parser.add_argument("--actions", default=None,
                         help="headless: space-separated actions, e.g. 'worst:opt grad:opt flip:5,7'")
@@ -1116,6 +1132,8 @@ def main() -> int:
     demo = Demo(state, seed=args.seed)
     if args.warcraft:
         demo.apply("mode", "warcraft")
+    if args.draw:
+        demo.apply("mode", "draw")
     try:
         server = make_server(demo, args.port)
     except OSError as error:

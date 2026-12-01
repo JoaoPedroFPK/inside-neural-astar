@@ -212,6 +212,31 @@
   .app.overview-mode .tools, .app.overview-mode .stage, .app.overview-mode .reading { display: none; }
   .app.overview-mode { height: auto; min-height: 100vh; }
   .app.overview-mode .verdict { visibility: hidden; }
+  /* ---- drawing board ---- */
+  .tools .sizes { grid-template-columns: repeat(3, 1fr); }
+  #actions-draw { order: -2; }
+  #actions-draw:not([hidden]) ~ .status { order: -1; }
+  .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .tools [data-brush][aria-pressed="true"], .tools [data-bsize][aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .tools .pair select { flex: 1; min-width: 0; }
+  .tools .pair button { flex: 1; justify-content: center; }
+  .tools button.attack.stale { box-shadow: 0 0 0 3px var(--flip); }
+  .pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; margin-bottom: 14px; }
+  .pipeline .stage-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid transparent; border-radius: 6px;
+    background: none; padding: 2px; cursor: pointer; font: inherit; font-size: 11px; color: var(--muted); }
+  .pipeline .stage-btn[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
+  .pipeline canvas { width: 44px; height: 44px; border-radius: 3px; box-shadow: 0 0 0 1px var(--rule); image-rendering: pixelated; display: block; }
+  .pipeline .arrow { color: var(--muted); font-size: 12px; }
+  .chans { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 4px; }
+  .chans button { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 2px solid transparent; border-radius: 6px;
+    background: var(--panel); padding: 4px; cursor: pointer; font: inherit; font-size: 12px; color: var(--muted); }
+  .chans button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
+  .chans canvas { width: 64px; height: 64px; border-radius: 3px; image-rendering: pixelated; display: block; }
+  .player { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .player button { font: inherit; font-size: 14px; border: 1px solid var(--ink); background: var(--ink); color: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-width: 74px; }
+  .player input { flex: 1; }
+  .player .n { font-size: 13px; color: var(--muted); min-width: 92px; text-align: right; }
+  .stale-note { color: var(--warn); font-weight: 700; }
   @media (max-width: 1100px) {
     .app { grid-template-columns: 200px auto; height: auto; justify-content: start; }
     .reading { grid-column: 1 / -1; overflow: visible; }
@@ -230,6 +255,7 @@
     <div class="layers modes" role="group" aria-label="which maps">
       <button data-mode="maze" aria-pressed="true">Mazes</button>
       <button data-mode="warcraft" aria-pressed="false">WarCraft terrain</button>
+      <button data-mode="draw" aria-pressed="false" title="paint any grid and watch the planner build its guidance map and search it">Draw your own</button>
       <button data-view="overview" id="view-overview" aria-pressed="false" title="every step of the project, its method and its result">Overview</button>
     </div>
     <p class="verdict" id="verdict" aria-live="polite"></p>
@@ -280,6 +306,31 @@
       <button data-wact="worst" title="every single-tile repaint of this map was tried; this is the one that hurt the route most"><span class="lbl"><span class="how">Exhaustive search:</span> Worst repaint</span> <kbd>w</kbd></button>
       <div class="pair"><button data-wact="undo">Undo <kbd>u</kbd></button><button data-wact="reset">Reset <kbd>0</kbd></button></div>
     </div>
+    <div class="group" id="actions-draw" hidden>
+      <h2>Brush</h2>
+      <div class="rots" id="brushes">
+        <button data-brush="wall" title="paint walls (w)">Wall</button>
+        <button data-brush="free" title="erase walls (e)">Erase</button>
+        <button data-brush="start" title="move the start (s)">Start</button>
+        <button data-brush="goal" title="move the goal (g)">Goal</button>
+      </div>
+      <div class="rots sizes" id="brush-sizes">
+        <button data-bsize="1" title="one cell">1 × 1</button>
+        <button data-bsize="2" title="two by two cells">2 × 2</button>
+        <button data-bsize="3" title="three by three cells">3 × 3</button>
+      </div>
+      <div class="pair"><button id="draw-undo">Undo <kbd>u</kbd></button><button id="draw-clear" title="remove every wall">Clear</button></div>
+      <button class="attack" id="draw-run" title="one forward pass of the pretrained encoder, then its A* search on the guidance map"><span class="lbl"><span class="how">Forward pass:</span> Run Neural A*</span> <kbd>↵</kbd></button>
+      <h2>New grid</h2>
+      <div class="pair">
+        <select id="draw-size" aria-label="grid size" title="grid size for a new grid (the network was trained on 32 × 32)"></select>
+        <button data-new="blank" title="a new grid with no walls">Empty</button>
+      </div>
+      <div class="pair">
+        <button data-new="random" title="a new grid with 30 % of cells walls, goal reachable">Random</button>
+        <button data-new="maze" title="a copy of the next test maze (32 × 32), to edit">Test maze</button>
+      </div>
+    </div>
     <div class="status" id="status" aria-live="polite"></div>
   </aside>
   <div class="stage">
@@ -324,6 +375,14 @@
       <h2>The pixel change</h2>
       <div class="pert"><img id="pert" alt="the pixel change, magnified"><p class="empty" id="pert-note"></p></div>
     </section>
+    <section id="draw-section" hidden>
+      <h2>How the guidance map forms</h2>
+      <div class="pipeline" id="pipeline"></div>
+      <h2 id="draw-title"></h2>
+      <div class="methods" id="draw-methods"></div>
+      <p class="stale-note" id="draw-stale" hidden></p>
+      <div id="draw"></div>
+    </section>
     <section id="tamper-section" hidden>
       <h2>Tamper detector</h2>
       <div class="methods"><span class="method">Residual detector</span><span class="method">Map-only CNN control</span></div>
@@ -347,6 +406,11 @@ const LAYERS = {
          ["-", "Robustness tests"], ["spread", "Spread over four turns", "Rotation"]],
   warcraft: [["-", "The planner"], ["picture", "Picture"], ["truth", "True cost"], ["cost", "Network's cost"],
              ["-", "Inside the network"], ["position", "Position pattern", "Ablation"], ["probe", "Hidden-layer readout", "Linear probe"]],
+  draw: [["-", "Your map"], ["dmap", "Map: draw here"],
+         ["-", "Encoder, stage by stage"], ["block1", "Conv 1"], ["block2", "Conv 2"],
+         ["block3", "Conv 3"], ["block4", "Conv 4"], ["logit", "Conv 5, before sigmoid"], ["dcost", "Guidance map"],
+         ["-", "Search on it"], ["score", "Heuristic + guidance"],
+         ["nsearch", "Neural A* search"], ["csearch", "Classical A* search"]],
 };
 // A button that runs a method names it first: "Method: what it does".
 const label = (how, what) => `<span class="lbl"><span class="how">${how}:</span> ${what}</span>`;
@@ -354,7 +418,10 @@ const layerKeys = (m) => LAYERS[m].filter(([k]) => k !== "-").map(([k]) => k);
 function buildLayers() {
   $("layers").innerHTML = LAYERS[mode].map(([k, t, how]) => k === "-" ? `<div class="layer-group">${t}</div>`
     : `<button data-layer="${k}" aria-pressed="${k === layer}">${how ? label(how, t) : t}</button>`).join("");
-  $("layers").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { layer = b.dataset.layer; buildLayers(); render(); }));
+  $("layers").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    if (mode === "draw") return setDrawLayer(b.dataset.layer);
+    layer = b.dataset.layer; buildLayers(); render();
+  }));
 }
 const picture = new Image();
 let pictureSrc = "";
@@ -422,6 +489,7 @@ function polyline(pts, color, width, alpha) {
 function drawBoard() {
   if (!S) return;
   if (S.mode === "warcraft") return drawWarcraft();
+  if (S.mode === "draw") return drawDraw();
   n = S.grid.length;
   cell = boardSize / n;  // recomputed on every draw: switching map type changes n
   const size = cell * n;
@@ -521,7 +589,7 @@ function cellAt(ev) {
   return r >= 0 && c >= 0 && r < n && c < n ? [r, c] : null;
 }
 board.addEventListener("click", (ev) => {
-  const rc = cellAt(ev); if (!rc) return;
+  const rc = cellAt(ev); if (!rc || S.mode === "draw") return;   // the drawing board paints on pointer events
   if (S.mode === "warcraft") act("paint", [rc[0], rc[1], brush]);
   else if (layer === "attr") act("attr", rc);
   else act("flip", rc);
@@ -532,6 +600,7 @@ function updateTip() {
   const tip = $("tip"), rc = hover;
   if (!rc || !S) { tip.style.opacity = 0; return; }
   const isEnd = (p) => p[0] === rc[0] && p[1] === rc[1];
+  if (S.mode === "draw") { const t = drawTip(rc); if (t == null) { tip.style.opacity = 0; return; } placeTip(t, rc); return; }
   const wc = S.mode === "warcraft";
   if (rc[0] >= (wc ? S.weights.length : S.grid.length) || rc[1] >= (wc ? S.weights.length : S.grid.length)) { tip.style.opacity = 0; return; }
   const changed = (wc ? S.edits.map((e) => e[0]) : S.flips).some(isEnd);
@@ -550,6 +619,10 @@ function updateTip() {
   else if (layer === "cost") text = `cost ${S.cost[rc[0]][rc[1]].toFixed(2)}`;
   else if (layer === "change") text = `cost change ${S.cost_change[rc[0]][rc[1]] >= 0 ? "+" : ""}${S.cost_change[rc[0]][rc[1]].toFixed(2)}`;
   else text = changed ? "click to restore" : S.grid[rc[0]][rc[1]] ? "click to add a wall" : "click to remove this wall";
+  placeTip(text, rc);
+}
+function placeTip(text, rc) {
+  const tip = $("tip");
   tip.textContent = text;
   const b = board.getBoundingClientRect(), w = $("wrap").getBoundingClientRect();
   // keep the hint inside the board, also over edge cells
@@ -608,8 +681,11 @@ function render() {
   document.querySelector(".app").classList.toggle("overview-mode", view === "overview");
   $("overview").hidden = view !== "overview";
   if (view === "overview") { renderOverview(); return; }
-  const wc = mode === "warcraft";
-  $("actions-maze").hidden = wc; $("actions-wc").hidden = !wc; $("robust-maze").hidden = wc;
+  const wc = mode === "warcraft", dr = mode === "draw";
+  $("actions-maze").hidden = wc || dr; $("actions-wc").hidden = !wc; $("robust-maze").hidden = wc || dr;
+  $("actions-draw").hidden = !dr; $("draw-section").hidden = !dr;
+  $("prev").hidden = $("next").hidden = dr;
+  if (dr) { renderDraw(); fit(); return; }
   $("pixel-section").hidden = !wc || !S.perturbation || layer === "position" || layer === "probe";
   if (wc) { renderWarcraft(); fit(); return; }
   $("maplabel").textContent = (S.scenario ? `shortcut ${S.scenario.index + 1}/${S.scenario.n}` : `maze ${S.map_id}`)
@@ -953,6 +1029,389 @@ function legendWarcraft() {
   $("legend").innerHTML = html;
 }
 
+// ---------- drawing board: paint any grid, run the planner, watch every stage
+// The drawing (D) lives in the page while it is edited; the server only sees it
+// when Run is pressed, and its reply (S.result) holds every stage of that run.
+let D = null, drawUndo = [], drawBrush = "wall", drawSize = 1, painting = null, chanSel = "mean";
+const anim = {t: 0, playing: false, raf: 0, layer: ""};
+const SEARCH_LAYERS = ["nsearch", "csearch"];
+const ENCODER_LAYERS = ["block1", "block2", "block3", "block4", "logit"];
+const problemKey = (p) => p ? JSON.stringify([p.grid, p.start, p.goal]) : "";
+const drawFresh = () => !!(S && S.result && D && problemKey(D) === problemKey(S.result));
+function syncDraft(force) {
+  // The server's problem replaces the drawing only for a new grid (or when the
+  // page has no drawing yet): a run either matches the drawing or was refused,
+  // and a refused run must leave the user's drawing as it is.
+  const R = S.result;
+  if (R && (force || !D)) D = {grid: R.grid.map((row) => row.slice()), start: R.start.slice(), goal: R.goal.slice()};
+}
+async function drawAct(name, arg) {
+  await act(name, arg);
+  if (name === "new") { drawUndo = []; syncDraft(true); if (S.result) $("draw-size").value = String(S.result.n); }
+  restartAnim();
+  render();
+}
+function drawRun() { if (D) drawAct("run", {grid: D.grid, start: D.start, goal: D.goal}); }
+function seqColor(t) {   // activation strength: pale = zero, deep orange = most
+  return heatColor(t, false);
+}
+const value = (m, r, c) => m.lo + (m.q[r][c] / 255) * (m.hi - m.lo);
+function layerMap(key) {   // the 2-D map one encoder layer shows: mean or a chosen channel
+  const R = S.result, L = R && R.layers.find((l) => l.key === key);
+  if (!L) return null;
+  return chanSel === "mean" || !L.top[chanSel] ? L.mean : L.top[chanSel];
+}
+function scoreMap() {     // h + cost: A*'s score before any move is counted
+  const R = S.result;
+  return R.heuristic.map((row, r) => row.map((h, c) => h + R.cost[r][c]));
+}
+function freeRange(m, grid) {
+  let lo = Infinity, hi = -Infinity;
+  m.forEach((row, r) => row.forEach((v, c) => { if (grid[r][c]) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+  return hi > lo ? [lo, hi] : [lo, lo + 1];
+}
+function drawDraw() {
+  if (!D) syncDraft(true);
+  if (!D) return;
+  const fresh = drawFresh(), R = S.result;
+  if (!R) layer = "dmap";
+  const onMap = layer === "dmap" || !R;
+  const grid = onMap ? D.grid : R.grid, start = onMap ? D.start : R.start, goal = onMap ? D.goal : R.goal;
+  n = grid.length; cell = boardSize / n;
+  const size = cell * n;
+  ctx.clearRect(0, 0, size, size);
+  const enc = ENCODER_LAYERS.includes(layer) ? layerMap(layer) : null;
+  const score = layer === "score" ? scoreMap() : null, sr = score ? freeRange(score, grid) : null;
+  const search = SEARCH_LAYERS.includes(layer) ? R[layer === "nsearch" ? "neural" : "classical"] : null;
+  let rank = null;
+  if (search) {   // step at which each cell was expanded
+    rank = grid.map((row) => row.map(() => -1));
+    search.order.slice(0, anim.t).forEach(([r, c], i) => (rank[r][c] = i));
+  }
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const free = grid[r][c] === 1;
+    let fill = free ? css("--panel") : css("--ink");
+    if (enc) fill = layer === "logit" ? costColor(enc.q[r][c] / 255) : seqColor(enc.q[r][c] / 255);
+    if (free && layer === "dcost") fill = costColor(R.cost[r][c]);
+    if (free && score) fill = costColor((score[r][c] - sr[0]) / (sr[1] - sr[0]));
+    if (free && rank && rank[r][c] >= 0) {
+      const k = search.order.length > 1 ? rank[r][c] / (search.order.length - 1) : 0;
+      fill = `rgb(${Math.round(170 - 125 * k)},${Math.round(205 - 97 * k)},${Math.round(240 - 59 * k)})`;
+    }
+    ctx.fillStyle = fill; ctx.fillRect(c * cell, r * cell, cell + 0.5, cell + 0.5);
+    // where costly cells are as dark as walls, a light stroke marks the walls
+    if (!free && (layer === "dcost" || layer === "score")) {
+      ctx.save(); ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = Math.max(1, cell * 0.08);
+      ctx.beginPath(); ctx.moveTo(c * cell + cell * 0.2, r * cell + cell * 0.8); ctx.lineTo(c * cell + cell * 0.8, r * cell + cell * 0.2); ctx.stroke(); ctx.restore();
+    }
+    // on the activation maps, walls stay visible as a dark dot
+    if (enc && !free) { ctx.fillStyle = "rgba(27,37,48,0.75)"; const d = cell * 0.36; ctx.fillRect(c * cell + (cell - d) / 2, r * cell + (cell - d) / 2, d, d); }
+    if (layer === "dmap" && fresh && free && R.neural && inSet(R.neural.order, r, c)) { ctx.fillStyle = css("--expanded"); ctx.fillRect(c * cell, r * cell, cell + 0.5, cell + 0.5); }
+  }
+  if (layer === "dmap") {   // faint grid helps aim the brush
+    ctx.strokeStyle = "rgba(27,37,48,0.07)"; ctx.lineWidth = 1;
+    for (let i = 1; i < n; i++) { ctx.beginPath(); ctx.moveTo(i * cell, 0); ctx.lineTo(i * cell, size); ctx.moveTo(0, i * cell); ctx.lineTo(size, i * cell); ctx.stroke(); }
+  }
+  if (R && (fresh || layer !== "dmap")) {
+    if (layer === "dmap") polyline(R.optimal.route, css("--optimal"), Math.max(6, cell * 0.55), 0.45);
+    if (["dmap", "dcost", "score"].includes(layer)) polyline(R.neural.route, css("--route"), Math.max(2.5, cell * 0.17), 1);
+    if (search && anim.t >= search.order.length) polyline(search.route, css("--route"), Math.max(2.5, cell * 0.17), 1);
+    if (search && anim.t > 0 && anim.t <= search.order.length) {   // the node being expanded now
+      const [r, c] = search.order[anim.t - 1];
+      ctx.save(); ctx.strokeStyle = css("--route"); ctx.lineWidth = Math.max(2.5, cell * 0.18);
+      ctx.strokeRect(c * cell + 1.5, r * cell + 1.5, cell - 3, cell - 3); ctx.restore();
+    }
+  }
+  if (enc && hover) window11k(hover[0], hover[1], (drawLayerInfo(layer) || {}).reach || 3);
+  endpoint(start, css("--ok"), "S"); endpoint(goal, css("--fail"), "G");
+  if (hover && layer === "dmap") {   // the brush footprint
+    ctx.save(); ctx.strokeStyle = css("--focus"); ctx.lineWidth = 2;
+    const k = drawBrush === "start" || drawBrush === "goal" ? 1 : drawSize;
+    ctx.strokeRect(hover[1] * cell + 1, hover[0] * cell + 1, Math.min(k, n - hover[1]) * cell - 2, Math.min(k, n - hover[0]) * cell - 2); ctx.restore();
+  } else if (hover) {
+    ctx.save(); ctx.strokeStyle = css("--focus"); ctx.lineWidth = 2;
+    ctx.strokeRect(hover[1] * cell + 1, hover[0] * cell + 1, cell - 2, cell - 2); ctx.restore();
+  }
+}
+let orderSets = new WeakMap();
+function inSet(order, r, c) {
+  let set = orderSets.get(order);
+  if (!set) { set = new Set(order.map(([a, b]) => a * 1000 + b)); orderSets.set(order, set); }
+  return set.has(r * 1000 + c);
+}
+function window11k(r, c, k) {   // the cells one value of this layer can depend on
+  const h = (k - 1) / 2;
+  ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = css("--focus"); ctx.lineWidth = 1.5;
+  const r0 = Math.max(r - h, 0), c0 = Math.max(c - h, 0), r1 = Math.min(r + h + 1, n), c1 = Math.min(c + h + 1, n);
+  ctx.strokeRect(c0 * cell + 1, r0 * cell + 1, (c1 - c0) * cell - 2, (r1 - r0) * cell - 2); ctx.restore();
+}
+const drawLayerInfo = (key) => S.result && S.result.layers.find((l) => l.key === key);
+// ---- painting
+function paintAt(rc) {
+  const [r0, c0] = rc;
+  if (drawBrush === "start" || drawBrush === "goal") {
+    const other = drawBrush === "start" ? D.goal : D.start;
+    if (other[0] === r0 && other[1] === c0) return false;
+    D[drawBrush] = [r0, c0]; D.grid[r0][c0] = 1;
+    return true;
+  }
+  const v = drawBrush === "wall" ? 0 : 1;
+  let changed = false;
+  for (let r = r0; r < Math.min(r0 + drawSize, n); r++) for (let c = c0; c < Math.min(c0 + drawSize, n); c++) {
+    const end = (p) => p[0] === r && p[1] === c;
+    if (v === 0 && (end(D.start) || end(D.goal))) continue;   // start and goal stay free
+    if (D.grid[r][c] !== v) { D.grid[r][c] = v; changed = true; }
+  }
+  return changed;
+}
+function line(a, b) {   // every cell on the segment a -> b, so a fast drag leaves no gaps
+  const out = [], dr = Math.abs(b[0] - a[0]), dc = Math.abs(b[1] - a[1]), sr = a[0] < b[0] ? 1 : -1, sc = a[1] < b[1] ? 1 : -1;
+  let [r, c] = a, err = dc - dr;
+  for (;;) {
+    out.push([r, c]);
+    if (r === b[0] && c === b[1]) return out;
+    const e2 = 2 * err;
+    if (e2 > -dr) { err -= dr; c += sc; }
+    if (e2 < dc) { err += dc; r += sr; }
+  }
+}
+function afterEdit() { drawBoard(); updateStale(); updateTip(); }
+function updateStale() {
+  // cheap enough to run on every brush move: no thumbnails are rebuilt
+  const R = S.result, fresh = drawFresh(), nD = D ? D.grid.length : 0;
+  $("draw-run").classList.toggle("stale", !fresh);
+  $("maplabel").textContent = `drawn ${nD} × ${nD}`;
+  $("verdict").textContent = fresh ? S.headline : R ? "Edited: press Run" : "";
+  $("verdict").className = "verdict " + (fresh ? S.level : "warn");
+  $("draw-stale").hidden = fresh || !R;
+  $("draw-stale").textContent = layer === "dmap" ? "Not run since your last edit." : "The board shows the last run; press Run to include your edits.";
+}
+board.addEventListener("pointerdown", (ev) => {
+  if (!S || S.mode !== "draw" || busy || ev.button !== 0) return;
+  const rc = cellAt(ev); if (!rc || !D) return;
+  if (layer !== "dmap") { layer = "dmap"; buildLayers(); }
+  drawUndo.push(JSON.stringify(D)); if (drawUndo.length > 60) drawUndo.shift();
+  painting = {last: rc, changed: paintAt(rc)};
+  if (!painting.changed) drawUndo.pop();
+  board.setPointerCapture(ev.pointerId);
+  afterEdit();
+});
+board.addEventListener("pointermove", (ev) => {
+  if (!painting || drawBrush === "start" || drawBrush === "goal") return;
+  const rc = cellAt(ev); if (!rc) return;
+  let changed = false;
+  line(painting.last, rc).forEach((p) => (changed = paintAt(p) || changed));
+  painting.last = rc;
+  if (changed && !painting.changed) { painting.changed = true; }
+  if (changed) afterEdit();
+});
+const endPaint = () => { painting = null; };
+board.addEventListener("pointerup", endPaint);
+board.addEventListener("pointercancel", endPaint);
+function drawTip(rc) {
+  const R = S.result, [r, c] = rc;
+  if (!D || r >= (layer === "dmap" || !R ? D.grid.length : R.n) || c >= (layer === "dmap" || !R ? D.grid.length : R.n)) return null;
+  if (layer === "dmap") return {wall: "drag to paint walls", free: "drag to erase walls", start: "click to put the start here", goal: "click to put the goal here"}[drawBrush];
+  const isWall = !R.grid[r][c];
+  if (ENCODER_LAYERS.includes(layer)) {
+    const L = drawLayerInfo(layer), m = layerMap(layer);
+    const what = chanSel === "mean" || !L.top[chanSel] ? (L.channels > 1 ? "mean over channels" : "output") : `channel ${L.top[chanSel].ch}`;
+    return `${what} ${value(m, r, c).toFixed(2)} · sees the ${L.reach} × ${L.reach} cells around`;
+  }
+  if (isWall) return "a wall: the search never enters it";
+  if (layer === "dcost") return `guidance cost ${R.cost[r][c].toFixed(3)}`;
+  if (layer === "score") return `h ${R.heuristic[r][c]} + cost ${R.cost[r][c].toFixed(2)} = ${(R.heuristic[r][c] + R.cost[r][c]).toFixed(2)}`;
+  const s = R[layer === "nsearch" ? "neural" : "classical"], i = s.order.findIndex(([a, b]) => a === r && b === c);
+  return i < 0 ? "never expanded" : `expanded at step ${i + 1} of ${s.order.length}`;
+}
+// ---- search animation
+function restartAnim() {
+  cancelAnimationFrame(anim.raf);
+  anim.layer = layer;
+  const s = S && S.result && SEARCH_LAYERS.includes(layer) ? S.result[layer === "nsearch" ? "neural" : "classical"] : null;
+  anim.t = 0; anim.playing = !!s && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (s && !anim.playing) anim.t = s.order.length;
+  if (anim.playing) anim.raf = requestAnimationFrame(tick);
+}
+function tick() {
+  const s = S && S.result && SEARCH_LAYERS.includes(layer) ? S.result[layer === "nsearch" ? "neural" : "classical"] : null;
+  if (!s || !anim.playing || S.mode !== "draw") { anim.playing = false; updatePlayer(); return; }
+  anim.t = Math.min(s.order.length, anim.t + Math.max(1, Math.ceil(s.order.length / 240)));
+  if (anim.t >= s.order.length) anim.playing = false;
+  drawBoard(); updatePlayer();
+  if (anim.playing) anim.raf = requestAnimationFrame(tick);
+}
+function updatePlayer() {
+  const s = S && S.result && SEARCH_LAYERS.includes(layer) ? S.result[layer === "nsearch" ? "neural" : "classical"] : null;
+  if (!s || !$("anim")) return;
+  $("anim").max = s.order.length; $("anim").value = anim.t;
+  $("anim-n").textContent = `step ${anim.t} / ${s.order.length}`;
+  $("anim-play").textContent = anim.playing ? "Pause" : anim.t >= s.order.length ? "Replay" : "Play";
+}
+function togglePlay() {
+  const s = S.result[layer === "nsearch" ? "neural" : "classical"];
+  if (anim.playing) { anim.playing = false; cancelAnimationFrame(anim.raf); updatePlayer(); return; }
+  if (anim.t >= s.order.length) anim.t = 0;
+  anim.playing = true; cancelAnimationFrame(anim.raf); anim.raf = requestAnimationFrame(tick); updatePlayer();
+}
+function stepAnim(d) {
+  if (!SEARCH_LAYERS.includes(layer) || !S.result) return;
+  const s = S.result[layer === "nsearch" ? "neural" : "classical"];
+  anim.playing = false; cancelAnimationFrame(anim.raf);
+  anim.t = Math.max(0, Math.min(s.order.length, anim.t + d));
+  drawBoard(); updatePlayer();
+}
+// ---- reading panel
+function thumb(canvas, n, colorAt) {
+  canvas.width = canvas.height = n;
+  const c2 = canvas.getContext("2d"), img = c2.createImageData(n, n);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const [R, G, B] = colorAt(r, c).match(/\d+/g).map(Number), i = (r * n + c) * 4;
+    img.data[i] = R; img.data[i + 1] = G; img.data[i + 2] = B; img.data[i + 3] = 255;
+  }
+  c2.putImageData(img, 0, 0);
+}
+const INK = "rgb(27,37,48)", PANEL = "rgb(248,250,251)";
+function stageColor(key, R) {   // the colour function of one stage, for its thumbnail
+  if (key === "dmap") return (r, c) => (R.grid[r][c] ? PANEL : INK);
+  if (key === "dcost") return (r, c) => (R.grid[r][c] ? costColor(R.cost[r][c]) : INK);
+  if (key === "nsearch" || key === "csearch") {
+    const s = R[key === "nsearch" ? "neural" : "classical"], set = new Set(s.order.map(([a, b]) => a * 1000 + b));
+    const route = new Set(s.route.map(([a, b]) => a * 1000 + b));
+    return (r, c) => (!R.grid[r][c] ? INK : route.has(r * 1000 + c) ? "rgb(240,90,40)" : set.has(r * 1000 + c) ? "rgb(130,175,225)" : PANEL);
+  }
+  const L = R.layers.find((l) => l.key === key);
+  return (r, c) => (key === "logit" ? costColor(L.mean.q[r][c] / 255) : seqColor(L.mean.q[r][c] / 255));
+}
+const PIPE = [["dmap", "map"], ["block1", "conv 1"], ["block2", "conv 2"], ["block3", "conv 3"], ["block4", "conv 4"],
+  ["logit", "conv 5"], ["dcost", "guidance"], ["nsearch", "search"]];
+function renderDraw() {
+  ["why-section", "encode-section", "attr-section", "sab-section", "sym-section", "tamper-section", "pixel-section"].forEach((id) => ($(id).hidden = true));
+  syncDraft(false);
+  const R = S.result, fresh = drawFresh();
+  if (!$("draw-size").options.length) {
+    $("draw-size").innerHTML = S.sizes.map((k) => `<option value="${k}" ${k === S.trained_size ? "selected" : ""}>${k} × ${k}</option>`).join("");
+  }
+  document.querySelectorAll("[data-brush]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.brush === drawBrush)));
+  document.querySelectorAll("[data-bsize]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.bsize) === drawSize)));
+  updateStale();
+  setSub(R && R.n !== S.trained_size ? `The network was trained on ${S.trained_size} × ${S.trained_size} mazes; ${R.n} × ${R.n} is new to it.` : "");
+  $("meters").innerHTML = !R ? "" :
+    meter("Route", R.neural.moves, R.optimal.moves, Math.max(R.neural.moves, R.optimal.moves) * 1.15,
+      R.neural.moves > R.optimal.moves ? css("--fail") : css("--route"), `${R.neural.moves} / ${R.optimal.moves}`, "the shortest route") +
+    meter("Work", R.neural.expanded, R.classical.expanded, Math.max(R.neural.expanded, R.classical.expanded) * 1.08,
+      css("--focus"), `${R.neural.expanded} / ${R.classical.expanded}`, "cells classical A* expands");
+  // the pipeline strip: one thumbnail per stage of the last run
+  $("pipeline").innerHTML = R ? PIPE.map(([k, t], i) => `${i ? '<span class="arrow">→</span>' : ""}<button class="stage-btn" data-stage="${k}" aria-pressed="${k === layer || (k === "nsearch" && SEARCH_LAYERS.includes(layer))}" title="show ${t} on the board"><canvas></canvas>${t}</button>`).join("") : "";
+  $("pipeline").querySelectorAll("[data-stage]").forEach((b) => {
+    thumb(b.querySelector("canvas"), R.n, stageColor(b.dataset.stage, R));
+    b.addEventListener("click", () => setDrawLayer(b.dataset.stage));
+  });
+  const box = $("draw");
+  if (!R || layer === "dmap") {
+    $("draw-title").textContent = "Your map";
+    $("draw-methods").innerHTML = chips("Free-form editing", "Exact optimum (Dijkstra)");
+    box.innerHTML = `<p class="hint">Drag to paint. Run sends the map through the encoder, then searches the guidance map it makes.</p>
+      ${why("The planner reads two channels: the walls, and a map with the start and goal marked. The encoder (five 3 × 3 convolutions) turns them into one cost per cell; A* then searches with that cost added to its distance estimate. The teal line is the exact shortest route, for the verdict.")}`;
+  } else if (ENCODER_LAYERS.includes(layer)) {
+    const L = drawLayerInfo(layer);
+    $("draw-title").textContent = layer === "logit" ? `${L.name}: the raw guidance` : `${L.name}: ${L.channels} channels`;
+    $("draw-methods").innerHTML = chips("Activation maps", "Receptive field");
+    const tiles = L.top.length ? [["mean", "mean"]].concat(L.top.map((t, i) => [i, "ch " + t.ch])) : [];
+    box.innerHTML = `
+      <p>Each value sees the <b>${L.reach} × ${L.reach}</b> cells around it${L.active != null ? ` · <b>${Math.round(L.active * 100)} %</b> of values are above zero` : ""}.</p>
+      ${tiles.length ? `<div class="chans">${tiles.map(([k, t]) => `<button data-chan="${k}" aria-pressed="${String(k) === String(chanSel)}" title="${k === "mean" ? "the average of all channels" : "one of the six channels whose activation varies most over the map"}"><canvas></canvas>${t}</button>`).join("")}</div>
+      <p class="hint">Mean of all channels, then the six that vary most over this map.</p>` : `<p class="hint">One channel. Its sigmoid is the guidance map.</p>`}
+      ${why(layer === "logit" ? "The last block has no ReLU, so its single channel can be negative. The sigmoid squashes it into a cost between 0 and 1: low values become cheap cells." : "A block is a 3 × 3 convolution, a batch norm and a ReLU (negative values set to zero). Stacking blocks widens what each value can see by one cell on every side, so Conv " + layer.slice(-1) + " already sees " + L.reach + " × " + L.reach + " cells. Hover the board to see that window.")}`;
+    box.querySelectorAll("[data-chan]").forEach((b) => {
+      const m = b.dataset.chan === "mean" ? L.mean : L.top[Number(b.dataset.chan)];
+      thumb(b.querySelector("canvas"), R.n, (r, c) => seqColor(m.q[r][c] / 255));
+      b.addEventListener("click", () => { chanSel = b.dataset.chan === "mean" ? "mean" : Number(b.dataset.chan); renderDraw(); });
+    });
+  } else if (layer === "dcost") {
+    $("draw-title").textContent = "Guidance map";
+    $("draw-methods").innerHTML = chips("Sigmoid output", "Cost on route vs elsewhere");
+    box.innerHTML = `
+      <table class="tbl">
+        <tr><td>mean cost on Neural A*'s route</td><td class="n"><b>${R.cost_route.toFixed(3)}</b></td></tr>
+        <tr><td>mean cost on other free cells</td><td class="n">${R.cost_off == null ? "—" : R.cost_off.toFixed(3)}</td></tr>
+      </table>
+      ${why("One cost per cell, between 0 and 1. A* adds it to its estimate of the distance left, so cheap cells are explored first. If the route is cheaper than elsewhere, the network has guessed where the route runs.")}`;
+  } else if (layer === "score") {
+    $("draw-title").textContent = "What A* ranks cells by";
+    $("draw-methods").innerHTML = chips("A* score f = ½ g + ½ (h + cost)");
+    box.innerHTML = `<p>The board shows <b>h + cost</b>: the straight distance left to the goal (h, counted in moves) plus the guidance.</p>
+      ${why("A* always expands the open cell with the lowest score. g counts the moves already made, so it is only known during the search; h + cost is fixed in advance. Classical A* uses h alone: the guidance is the only thing the network adds.")}`;
+  } else {
+    const s = R[layer === "nsearch" ? "neural" : "classical"], o = R[layer === "nsearch" ? "classical" : "neural"];
+    $("draw-title").textContent = layer === "nsearch" ? "Neural A*: search on the guidance map" : "Classical A*: search on flat costs";
+    $("draw-methods").innerHTML = chips(layer === "nsearch" ? "Differentiable A*" : "Same search, unit costs", "Expansion order");
+    box.innerHTML = `
+      <div class="player"><button id="anim-play">Play</button><input id="anim" type="range" min="0" step="1" aria-label="search step"><span class="n" id="anim-n"></span></div>
+      <table class="tbl">
+        <tr><th></th><th class="n">expanded</th><th class="n">route</th></tr>
+        <tr class="${layer === "nsearch" ? "mine" : ""}"><td>Neural A*</td><td class="n">${R.neural.expanded}</td><td class="n">${routeWord(R.neural.moves, R.optimal.moves)}</td></tr>
+        <tr class="${layer === "csearch" ? "mine" : ""}"><td>Classical A*</td><td class="n">${R.classical.expanded}</td><td class="n">${routeWord(R.classical.moves, R.optimal.moves)}</td></tr>
+      </table>
+      <p class="hint"><kbd>space</kbd> play · <kbd>[</kbd> <kbd>]</kbd> one step</p>
+      ${why("Each step, the search expands the open cell with the lowest score and opens its neighbours. Light blue cells were expanded early, deep blue late; the orange frame is the current cell. The same module runs both rows: only the costs differ.")}`;
+    $("anim-play").addEventListener("click", togglePlay);
+    $("anim").addEventListener("input", () => { anim.playing = false; cancelAnimationFrame(anim.raf); anim.t = Number($("anim").value); drawBoard(); updatePlayer(); });
+    updatePlayer();
+  }
+  legendDraw();
+  $("status").textContent = S.message;
+  drawBoard();
+  updateTip();
+}
+function setDrawLayer(k) {
+  if (layer !== k) chanSel = "mean";
+  layer = k; buildLayers(); restartAnim(); renderDraw();
+}
+function legendDraw() {
+  const ramp = (a, b) => `<i class="sw" style="background:linear-gradient(90deg,${a},${b})"></i>`;
+  const R = S.result;
+  let html = "";
+  if (layer === "dmap") html = [["--optimal", "shortest route", 0.45], ["--route", "Neural A*", 1], ["--expanded", "expanded", 1]]
+    .map(([v, t, a]) => `<span><i class="sw" style="background:${css(v)};opacity:${a}"></i>${t}</span>`).join("");
+  else if (layer === "logit") html = `<span>${ramp(costColor(0), costColor(1))}low → high (${R ? drawLayerInfo("logit").mean.lo.toFixed(1) : ""} to ${R ? drawLayerInfo("logit").mean.hi.toFixed(1) : ""})</span>`;
+  else if (ENCODER_LAYERS.includes(layer)) {
+    const m = R && layerMap(layer);
+    html = `<span>${ramp(seqColor(0), seqColor(1))}${m ? `${m.lo.toFixed(2)} → ${m.hi.toFixed(2)}` : "low → high"}</span><span>dark dot: wall</span><span>dashed: what the hovered value sees</span>`;
+  } else if (layer === "dcost") html = `<span>${ramp(costColor(0), costColor(1))}cost 0 → 1</span><span>slashed: wall</span><span><i class="sw" style="background:${css("--route")}"></i>Neural A*</span>`;
+  else if (layer === "score") html = `<span>${ramp(costColor(0), costColor(1))}low → high score</span><span>slashed: wall</span><span><i class="sw" style="background:${css("--route")}"></i>Neural A*</span>`;
+  else html = `<span>${ramp("rgb(170,205,240)", "rgb(45,108,181)")}expanded early → late</span><span><i class="sw" style="background:${css("--route")}"></i>route, current cell</span>`;
+  $("legend").innerHTML = html;
+}
+function drawKey(ev) {
+  if (ev.target.tagName === "INPUT") return;
+  // a focused button already answers Enter and space itself
+  if (ev.target.tagName === "BUTTON" && (ev.key === "Enter" || ev.key === " ")) return;
+  const brushes = {w: "wall", e: "free", s: "start", g: "goal"};
+  if (brushes[ev.key]) { drawBrush = brushes[ev.key]; renderDraw(); return; }
+  if (ev.key === "Enter") { ev.preventDefault(); drawRun(); return; }
+  if (ev.key === "u") { ev.preventDefault(); drawUndoStep(); return; }
+  if (ev.key === " " && SEARCH_LAYERS.includes(layer) && S.result) { ev.preventDefault(); togglePlay(); return; }
+  if (ev.key === "[" || ev.key === "]") { ev.preventDefault(); stepAnim(ev.key === "]" ? 1 : -1); }
+}
+function drawUndoStep() {
+  if (!drawUndo.length) return;
+  D = JSON.parse(drawUndo.pop());
+  afterEdit();
+}
+document.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () =>
+  drawAct("new", {size: Number($("draw-size").value), fill: b.dataset.new})));
+document.querySelectorAll("[data-brush]").forEach((b) => b.addEventListener("click", () => { drawBrush = b.dataset.brush; renderDraw(); }));
+document.querySelectorAll("[data-bsize]").forEach((b) => b.addEventListener("click", () => { drawSize = Number(b.dataset.bsize); renderDraw(); }));
+$("draw-run").addEventListener("click", drawRun);
+$("draw-undo").addEventListener("click", drawUndoStep);
+$("draw-clear").addEventListener("click", () => {
+  if (!D) return;
+  drawUndo.push(JSON.stringify(D));
+  D.grid = D.grid.map((row) => row.map(() => 1));
+  afterEdit();
+});
+
 // ---------- overview: every step, the method it used, what it found
 // Figures are the stored results of the shipped maze model unless a range over
 // models is given; `make verify` checks the ones the write-ups quote.
@@ -978,6 +1437,9 @@ const OVERVIEW = [
     {step: "Step 8", name: "Attribution, tested", methods: ["Integrated gradients", "Saliency", "Grad-CAM", "Randomisation check"],
      q: "Which input cells produced one cost value, and can the methods be trusted?", r: "The receptive field is exactly 11 × 11. Integrated gradients keep <b>100 %</b> of their credit inside it, Grad-CAM <b>10.9 %</b>.",
      go: "maze:attr", label: "Explain a cell"},
+    {step: "Live", name: "Draw your own map", methods: ["Forward pass", "Activation maps", "Expansion order"],
+     q: "How does the guidance map form on a map nobody has seen?", r: "Paint any grid, run the pretrained model, and step through its five convolution blocks and its search, expansion by expansion.",
+     go: "draw:dmap", label: "Open the drawing board"},
     {step: "Step 11", name: "Probes on terrain images", methods: ["Linear probes", "Untrained control", "Position surrogate", "Ablation"],
      q: "On WarCraft pictures, does the cost map encode the terrain?", r: "Mostly position (R² 0.62–0.69), not terrain (0.04–0.05). A probe reads terrain at R² <b>0.91</b> one layer before the output, <b>0.05</b> from the output; an untrained encoder also reads 0.92.",
      go: "warcraft:probe", label: "Show the probe"},
@@ -1066,6 +1528,7 @@ const wact = (k) => k === "pgd" || k === "noise" ? act("pixels", [$("eps").value
 document.querySelectorAll("[data-wact]").forEach((b) => b.addEventListener("click", () => wact(b.dataset.wact)));
 document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.tagName === "SELECT" || view === "overview") return;
+  if (S && S.mode === "draw") { drawKey(ev); return; }
   if (S && S.mode === "warcraft") {
     const k = {g: "pgd", r: "noise", w: "worst", u: "undo", "0": "reset"}[ev.key];
     if (k) { ev.preventDefault(); wact(k); }
