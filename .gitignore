@@ -22,3 +22,11 @@ data/warcraft/
 results/logs/
 results/cache/
 results/demo/
+
+# rotation experiment: retrained models, rotated training data, smoke-test and log files
+rotation_experiment/models/
+rotation_experiment/data/
+rotation_experiment/results/*smoke*
+rotation_experiment/results/*.log
+rotation_experiment/results/_invalid_*/
+results/rotation/

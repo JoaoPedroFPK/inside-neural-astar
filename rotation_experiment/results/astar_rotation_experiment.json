@@ -1,0 +1,10 @@
+{
+  "planner": "astar",
+  "configs": "rotation_experiment/results/configurations.csv",
+  "rows_in_file": 40000,
+  "seconds_this_run": 23.9,
+  "no_path": [],
+  "checked": 0,
+  "check_mismatch": [],
+  "checkpoint": null
+}

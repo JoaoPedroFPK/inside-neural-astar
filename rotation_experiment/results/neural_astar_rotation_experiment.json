@@ -1,0 +1,28 @@
+{
+  "planner": "neural",
+  "configs": "rotation_experiment/results/configurations.csv",
+  "rows_in_file": 40000,
+  "seconds_this_run": 435.4,
+  "no_path": [],
+  "checked": 40000,
+  "check_mismatch": [
+    [
+      8693,
+      0,
+      29,
+      29,
+      28,
+      28
+    ],
+    [
+      9200,
+      180,
+      207,
+      207,
+      42,
+      42
+    ]
+  ],
+  "checkpoint": "neural-astar/model/mazes_032_moore_c8/lightning_logs",
+  "model": "A"
+}

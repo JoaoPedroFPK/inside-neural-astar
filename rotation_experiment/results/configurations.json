@@ -1,0 +1,26 @@
+{
+  "npz": "data/mazes_032_moore_c8.npz",
+  "seed": 0,
+  "maps": 1000,
+  "per_map": 10,
+  "configurations": 10000,
+  "fraction": 0.1,
+  "lattice_stride": 3,
+  "min_dist": 10,
+  "d_opt": {
+    "min": 10,
+    "median": 18.0,
+    "mean": 20.3763,
+    "max": 57
+  },
+  "valid_pairs_per_map": {
+    "min": 340,
+    "median": 765.5
+  },
+  "maps_per_split": {
+    "train": 800,
+    "valid": 100,
+    "test": 100
+  },
+  "seconds": 130.0
+}

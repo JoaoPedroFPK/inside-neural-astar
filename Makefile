@@ -1,7 +1,7 @@
 # Convenience targets. Everything runs inside the project venv (.venv).
 PY := .venv/bin/python
 
-.PHONY: help env lock test test-env e0 step2 pilot probe features spotcheck figures surrogate sweep swap attribution budgets families damaging train seed-pipeline verify seeds warcraft-data warcraft-train warcraft detector gradient adaptive demo symmetry sabotage pipeline clean
+.PHONY: help env lock test test-env e0 step2 pilot probe features spotcheck figures surrogate sweep swap attribution budgets families damaging train seed-pipeline verify seeds warcraft-data warcraft-train warcraft detector gradient adaptive demo symmetry sabotage rotation-configs rotation-astar rotation-neural rotation-analysis rotation rotation-models pipeline clean
 
 help:  ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -106,6 +106,29 @@ symmetry:  ## notebook 02: rotation symmetry on the 100 test mazes, executed in 
 
 sabotage:  ## notebook 03: constrained attack on 3-cell shortcuts, executed in place (needs jupyter in .venv)
 	$(PY) -m jupyter nbconvert --to notebook --execute --inplace notebooks/03_sabotage.ipynb
+
+rotation-configs:  ## rotation experiment: 10 000 base configurations (10 per maze, ~3 min)
+	$(PY) rotation_experiment/make_configs.py --seed 0
+
+rotation-astar:  ## rotation experiment: classical A* on 10 000 configurations x 4 rotations (resumable)
+	$(PY) rotation_experiment/run.py --planner astar
+
+rotation-neural:  ## rotation experiment: Neural A* MODEL=A (original, default) or C (rotation-resistant) x 4 rotations (resumable)
+	$(PY) rotation_experiment/run.py --planner neural --model $(or $(MODEL),A)
+
+rotation-analysis:  ## rotation experiment: statistics of O, E, L for MODEL=A|C, all maps and test maps only
+	$(PY) rotation_experiment/analysis.py --model $(or $(MODEL),A)
+	$(PY) rotation_experiment/analysis.py --model $(or $(MODEL),A) --splits test
+
+rotation:  ## the whole rotation experiment with the original model, in order
+	$(MAKE) --no-print-directory rotation-configs rotation-astar rotation-neural rotation-analysis
+
+rotation-models:  ## train the rotation-resistant model (key C, ~1 h on CPU), run it, compare with the original model
+	$(PY) rotation_experiment/rotated_dataset.py
+	$(PY) rotation_experiment/train.py --model C
+	$(MAKE) --no-print-directory rotation-neural rotation-analysis MODEL=C
+	$(PY) rotation_experiment/compare_models.py
+	$(PY) rotation_experiment/compare_models.py --splits test
 
 pipeline:  ## every experiment in dependency order (~1h15 on a laptop CPU)
 	@echo "==> step 0: reproduction"      && $(MAKE) --no-print-directory e0
