@@ -70,6 +70,9 @@
   #maplabel { min-width: 104px; text-align: center; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .legend-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .legend-row .legend { flex: 1 1 auto; min-width: 0; }
+  .legend-row #print-board { flex: 0 0 auto; }
   .sw { display: inline-block; width: 22px; height: 10px; border-radius: 2px; }
   .layers { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--panel); }
   .layers button { border: 0; background: transparent; padding: 6px 12px; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
@@ -183,6 +186,8 @@
   .seg-toggle { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; margin: 8px 0; }
   .seg-toggle button { border: 0; background: var(--panel); font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer; color: var(--muted); }
   .seg-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .seg-toggle button:disabled { opacity: .45; cursor: not-allowed; }
+  .topbar .models { margin: 0; }
   .hint { font-size: 14px; color: var(--muted); }
   /* ---- robustness tests: rotation and the shortcut maps ---- */
   .tools .rots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -257,6 +262,10 @@
       <button data-mode="warcraft" aria-pressed="false">WarCraft terrain</button>
       <button data-mode="draw" aria-pressed="false" title="paint any grid and watch the planner build its guidance map and search it">Draw your own</button>
       <button data-view="overview" id="view-overview" aria-pressed="false" title="every step of the project, its method and its result">Overview</button>
+    </div>
+    <div class="seg-toggle models" role="group" aria-label="which model plans" id="models">
+      <button data-model="original" aria-pressed="true" title="the checkpoint released with the paper">Original model</button>
+      <button data-model="rotation_resistant" aria-pressed="false" title="same training recipe, trained on all four quarter turns of the training maps">Rotation-resistant model</button>
     </div>
     <p class="verdict" id="verdict" aria-live="polite"></p>
   </header>
@@ -338,7 +347,10 @@
       <canvas id="board" width="640" height="640" aria-label="the map; click a cell to change it"></canvas>
       <div class="tip" id="tip"></div>
     </div>
-    <div class="legend" id="legend"></div>
+    <div class="legend-row">
+      <div class="legend" id="legend"></div>
+      <button id="print-board" title="download the board as it is shown, as a PNG image">Print</button>
+    </div>
   </div>
 
   <div class="reading">
@@ -434,7 +446,8 @@ async function act(name, arg) {
   busy = true; setBusy(true);
   $("status").textContent = name === "grad" ? "Trying 64 cells the gradient points at…"
     : name === "sabotage" ? "Trying every allowed cell around the gate…"
-    : name === "scenario" && !(S && S.scenario) ? "Choosing shortcut maps the planner solves (first time only)…" : "Working…";
+    : name === "scenario" && !(S && S.scenario) ? "Choosing shortcut maps the planner solves (first time only)…"
+    : name === "model" ? "Switching model…" : "Working…";
   try {
     // The page says which map type it is showing: actions never land on the other one.
     const r = await fetch("/api/action", {method: "POST", body: JSON.stringify({name, arg, mode: name === "mode" ? arg : S.mode})});
@@ -454,7 +467,7 @@ function fit() {
   // The board is the largest square that fits between the tools and the reading,
   // under the title bar, with room for its legend.
   const narrow = window.innerWidth < 1100, tiny = window.innerWidth <= 720;
-  const legend = $("legend").offsetHeight + 10;
+  const legend = document.querySelector(".legend-row").offsetHeight + 10;  // legend and the Print button
   const top = document.querySelector(".topbar").offsetHeight + 14;
   const byHeight = window.innerHeight - 42 - top - legend;
   const byWidth = tiny ? window.innerWidth - 56 : narrow ? window.innerWidth - 56 - 200 - 30 : window.innerWidth - 56 - 210 - 400 - 60;
@@ -682,6 +695,7 @@ function render() {
   $("overview").hidden = view !== "overview";
   if (view === "overview") { renderOverview(); return; }
   const wc = mode === "warcraft", dr = mode === "draw";
+  renderModels(wc);
   $("actions-maze").hidden = wc || dr; $("actions-wc").hidden = !wc; $("robust-maze").hidden = wc || dr;
   $("actions-draw").hidden = !dr; $("draw-section").hidden = !dr;
   $("prev").hidden = $("next").hidden = dr;
@@ -709,6 +723,40 @@ function render() {
   updateTip();
   // An attribution is stale once the map changes; ask for it again while it is on screen.
   if (layer === "attr" && S.attr_target && !S.attribution && !busy) act("attr", S.attr_target);
+}
+// ---------- print: the board as shown, as a PNG
+function printBoard() {
+  if (!S) return;
+  const model = S.mode === "warcraft" ? "" : S.model === "rotation_resistant" ? "-rotation-resistant" : S.model ? "-original" : "";
+  const where = S.mode === "draw" ? `draw` : S.scenario ? `shortcut-${S.scenario.index + 1}`
+    : `${S.mode === "warcraft" ? "warcraft" : "maze"}-${S.map_id ?? ""}`;
+  const turn = S.rotation ? `-${S.rotation}deg` : "";
+  const name = `neural-astar-${where}${turn}${model}-${layer}.png`.replace(/[^A-Za-z0-9._-]/g, "");
+  // White behind the board, so the image reads the same off this page.
+  const out = document.createElement("canvas");
+  out.width = board.width; out.height = board.height;
+  const g = out.getContext("2d");
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(board, 0, 0);
+  out.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $("status").textContent = `Saved ${name}.`;
+  }, "image/png");
+}
+// ---------- model switch (mazes and the drawing board; WarCraft has its own encoder)
+function renderModels(wc) {
+  $("models").hidden = wc || !S.models;
+  if (!S.models) return;
+  S.models.forEach((m) => {
+    const b = document.querySelector(`[data-model="${m.key}"]`);
+    if (!b) return;
+    b.setAttribute("aria-pressed", String(m.key === S.model));
+    b.disabled = !m.available;
+    if (!m.available) b.title = S.model_note || "not available";
+  });
 }
 const signed = (x) => (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x);
 const PLANNER_LAYERS = ["maze", "cost", "change"];
@@ -767,6 +815,7 @@ function renderEncode() {
   $("encode-section").hidden = !show;
   if (!show) return;
   const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)} %`);
+  const fittedTo = S.model !== "original" ? `<p class="hint">The surrogates were fitted to the original model's cost maps; here they are compared with the rotation-resistant model's.</p>` : "";
   if (layer === "resid") {
     $("encode-title").textContent = "What tracks the network's costs?";
     $("encode-methods").innerHTML = chips("Feature correlations");
@@ -775,7 +824,7 @@ function renderEncode() {
       const seg = `<div class="seg" style="left:${v < 0 ? 50 - w : 50}%;width:${w}%;background:${v < 0 ? css("--focus") : css("--fail")}"></div>`;
       return `<div>${label}</div><div class="axis">${seg}</div><div class="n">${r == null ? "—" : (r < 0 ? "−" : "+") + Math.abs(r).toFixed(2)}</div>`;
     }).join("")}</div>
-    <p class="hint">On this map. Left of the line: cheaper there.</p>
+    <p class="hint">On this map. Left of the line: cheaper there.</p>${fittedTo}
     ${why("The board shows what no feature explains: the network's cost minus the all-features surrogate's. Over all test maps, route cells are cheaper (r −0.34) and distance to the goal is barely encoded (|r| ≤ 0.03), because the search adds it already.")}`;
     return;
   }
@@ -791,7 +840,7 @@ function renderEncode() {
       ${row("geometry surrogate", pct(g.r2_this_map), g.moves, g.expanded, layer === "geo")}
       ${row("all-features surrogate", pct(a.r2_this_map), a.moves, a.expanded, layer === "full")}
       ${row("flat costs (classical A*)", "", now.optimum, now.classical)}
-    </table>
+    </table>${fittedTo}
     ${strengthBox(E.strength, now.optimum)}
     ${featuresBox()}
     ${why(`A surrogate rebuilds the cost map from named features (distance to goal and walls; the all-features one is also told where the optimal routes run). R² is how much of the network's map it rebuilds: on all test maps ${pct(g.r2_test_split)} and ${pct(a.r2_test_split)}. If a surrogate plans as well, the named features are enough. The slider weakens the network's own map toward flat: over all test maps that never matches the all-features surrogate (half strength: 84 % optimal, work 0.644 of A*; surrogate: 92 %, 0.627), so its edge is its structure, not weaker guidance.${S.flips.length ? " On an altered map the solver's route stands in for the dataset's." : ""}`)}`;
@@ -1520,6 +1569,10 @@ const step = (d) => S.mode === "warcraft" ? act("solved", d)
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 document.querySelectorAll("[data-rot]").forEach((b) => b.addEventListener("click", () => act("rot", Number(b.dataset.rot))));
+$("print-board").addEventListener("click", printBoard);
+document.querySelectorAll("[data-model]").forEach((b) => b.addEventListener("click", () => {
+  if (S && b.dataset.model !== S.model) act("model", b.dataset.model).then(() => { fit(); fit(); });
+}));
 document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
   view = "live"; act("mode", b.dataset.mode).then(() => { fit(); fit(); });
 }));

@@ -22,6 +22,15 @@ real pretrained planner:
   position pattern, its ablation, and linear probes with an untrained-encoder
   control; repainting a tile with its own terrain is step 11's seam control.
 
+Two models can be switched in the page (or with ``--model``): the
+**original model** (the checkpoint released with the paper) and the
+**rotation-resistant model** (same training recipe, trained on all four
+quarter turns of the training maps; ``rotation_experiment/``). Everything on
+the maze board and the drawing board is recomputed by the chosen one. A few
+precomputed parts belong to the original model only and say so when the other
+is chosen: the worst-cell sweep, the tamper detector, and the surrogates
+(fitted to the original model's cost maps).
+
 Two robustness tests (notebooks 02 and 03) are live too:
 
 * **rotation**: turn the map by 90, 180 or 270 degrees. The same problem, so a
@@ -48,6 +57,7 @@ previous / next map. The page lists the keyboard shortcuts.
 Usage:
     python scripts/demo.py                      # opens http://127.0.0.1:8765/
     python scripts/demo.py --map 63 --detector
+    python scripts/demo.py --model rotation_resistant
     python scripts/demo.py --actions "worst:opt grad:opt"   # headless, prints verdicts
     python scripts/demo.py --actions "scenario:0 sabotage sabotage rot:1"
 """
@@ -214,6 +224,34 @@ def order_path(path_map: np.ndarray, start: RC, goal: Optional[RC] = None) -> Li
     return order[::-1]
 
 
+#: The models the page can switch between: key -> label.
+MODELS = {"original": "Original model", "rotation_resistant": "Rotation-resistant model"}
+
+
+def load_models(original_checkpoint: Optional[Path] = None,
+                rotation_checkpoint: Optional[Path] = None) -> Tuple[Dict[str, object], str]:
+    """Load the original model and, if it has been trained, the rotation-resistant one.
+
+    Returns the planners by key and a note on the rotation-resistant model when
+    it is missing (shown in the page instead of the switch).
+    """
+    planners = {"original": load_pretrained_neural_astar(checkpoint_path=original_checkpoint)}
+    note = ""
+    try:
+        if rotation_checkpoint is None:
+            from rotation_experiment.train import find_checkpoint, is_complete, model_dir
+
+            directory = model_dir("C")
+            if not is_complete(directory):
+                raise FileNotFoundError(f"no finished training run under {directory}")
+            rotation_checkpoint = find_checkpoint(directory)
+        planners["rotation_resistant"] = load_pretrained_neural_astar(checkpoint_path=rotation_checkpoint)
+    except (FileNotFoundError, ImportError, OSError, RuntimeError) as error:
+        note = (f"Rotation-resistant model not available ({error}). Train it with "
+                "`python rotation_experiment/train.py --model C`.")
+    return planners, note
+
+
 class DemoState:
     """Everything the demo shows for one map and one set of flipped cells.
 
@@ -222,8 +260,15 @@ class DemoState:
 
     def __init__(self, planner, split: str = "test", seed: int = 0,
                  manifest_path: Optional[Path] = None, detector: Optional[TamperDetector] = None,
-                 explainer: Optional[MazeExplainer] = None) -> None:
+                 explainer: Optional[MazeExplainer] = None,
+                 planners: Optional[Dict[str, object]] = None, model_note: str = "") -> None:
         self.planner = planner
+        # The switchable models; the one in use is `self.model`.
+        self.planners = planners or {"original": planner}
+        self.model = next(k for k, p in self.planners.items() if p is planner) if planner in self.planners.values() else "original"
+        self.model_note = model_note
+        self._scenarios_by_model: Dict[str, object] = {}
+        self._randomized_by_model: Dict[str, object] = {}
         self.detector = detector
         self.explainer = explainer
         self.attr_target: Optional[RC] = None
@@ -276,16 +321,46 @@ class DemoState:
         self.rotation = k
         self._reload(f"Turned to {DEGREES[k]}°: the same problem, so the same route length is expected.", flips)
 
+    def set_model(self, key: str) -> None:
+        """Switch the planner every live view uses; the map, flips and turn are kept."""
+        if key not in MODELS:
+            raise ValueError(f"unknown model {key!r}")
+        if key not in self.planners:
+            self.message = self.model_note or f"{MODELS[key]} is not available."
+            return
+        if key == self.model:
+            self.message = f"Already using the {MODELS[key].lower()}."
+            return
+        if self.explainer is not None:
+            # attribution's randomisation check needs a randomised copy of *this* encoder
+            self._randomized_by_model.setdefault(self.model, self.explainer.randomized)
+            self.explainer.planner = self.planners[key]
+            if key not in self._randomized_by_model:
+                from src.attribution import randomize_encoder
+
+                self._randomized_by_model[key] = randomize_encoder(self.planners[key], seed=self.seed)
+            self.explainer.randomized = self._randomized_by_model[key]
+        self.model, self.planner = key, self.planners[key]
+        note = f"Now using the {MODELS[key].lower()}."
+        if self.scenario_idx is not None:
+            # each model has its own shortcut maps (ones it solves through the gate)
+            self.load_scenario(self.scenario_idx)
+            self.message = note + " " + self.message
+            return
+        self._reload(note, self.flips)
+
     def scenarios(self):
         """The shortcut maps (notebook 03), chosen once: clean planner optimal through the gate."""
-        if self._scenarios is None:
-            self._scenarios = select_scenarios(self.planner, n=3)
-        return self._scenarios
+        if self.model not in self._scenarios_by_model:
+            self._scenarios_by_model[self.model] = select_scenarios(self.planner, n=3)
+        return self._scenarios_by_model[self.model]
 
     def load_scenario(self, index: int) -> None:
         """Open one of the shortcut maps, with no flips and no rotation."""
         scenarios = self.scenarios()
         if not scenarios:
+            if self.scenario_idx is not None:  # e.g. after switching to a model that solves none
+                self.load_map(self.instance_id if self.instance_id < len(self.split) else 0)
             self.message = "No shortcut map is solved by the clean planner; nothing to sabotage."
             return
         self.scenario_idx = int(index) % len(scenarios)
@@ -300,7 +375,7 @@ class DemoState:
         """The open shortcut map, turned like the board (None on test maps)."""
         if self.scenario_idx is None:
             return None
-        sc = self._scenarios[self.scenario_idx]
+        sc = self.scenarios()[self.scenario_idx]
         shape = self.base_instance.map_design.shape
         return replace(sc, instance=self.instance, gate=tuple(rotate_cells(sc.gate, self.rotation, shape)))
 
@@ -367,6 +442,10 @@ class DemoState:
         """Replace the flips with the single worst cell found by the exhaustive sweep."""
         if self.scenario_idx is not None:
             self.message = "The worst-cell sweep covers the test mazes only; on shortcut maps use Sabotage."
+            return
+        if self.model != "original":
+            self.message = ("The exhaustive sweep was run with the original model only; "
+                            "use the gradient-guided attack with the rotation-resistant model.")
             return
         manifest = self.manifest()
         if manifest is None:
@@ -470,7 +549,7 @@ class DemoState:
             "opt": moves / float(optimum.cost),
             "exp": expanded / float(classical.expansions),
             "swap": swap,
-            "tamper": self.detector.score(inst, altered) if self.detector else None,
+            "tamper": self.detector.score(inst, altered) if self.detector and self.model == "original" else None,
             "explain": (self.explainer.explain(inst, altered, cost1[0, 0].numpy(), clean=dataset_map)
                         if self.explainer else None),
             # Stale as soon as the map changes; the page re-requests it.
@@ -578,8 +657,9 @@ def snapshot(state: DemoState) -> Dict[str, object]:
                   "expanded": clean["expanded"], "classical": clean["classical_expanded"]},
         "swap": None,
         "tamper": None,
-        "has_sweep": state.manifest() is not None,
         "rotation": DEGREES[state.rotation],
+        "model": state.model,
+        "has_sweep": state.manifest() is not None,
         "scenario": None,
         "sabotage": v["sabotage"],
         "symmetry": {
@@ -662,6 +742,8 @@ def apply_action(state: DemoState, name: str, arg: object = None) -> None:
         state.random_flip()
     elif name == "attr":
         state.attribute(tuple(int(x) for x in arg))
+    elif name == "model":
+        state.set_model(str(arg))
     elif name == "rot":
         state.rotate(int(arg) if arg is not None else state.rotation + 1)
     elif name == "scenario":
@@ -971,13 +1053,20 @@ class Demo:
         if mode == "warcraft" and self.warcraft is not None:
             return self.warcraft.snapshot()
         if mode == "draw" and self.draw is not None:
-            return self.draw.snapshot()
-        out = snapshot(self.maze)
+            return {**self.draw.snapshot(), **self.models()}
+        out = {**snapshot(self.maze), **self.models()}
         out["mode"] = "maze"
         if self.warcraft_error:
             out["message"] = self.warcraft_error
             self.warcraft_error = ""
         return out
+
+    def models(self) -> Dict[str, object]:
+        """Which model is in use and which can be chosen, for the page's switch."""
+        m = self.maze
+        return {"model": m.model,
+                "models": [{"key": k, "label": label, "available": k in m.planners} for k, label in MODELS.items()],
+                "model_note": m.model_note}
 
     def apply(self, name: str, arg: object = None, mode: Optional[str] = None) -> str:
         """Run one action on the map type the page is showing; returns that type.
@@ -987,6 +1076,17 @@ class Demo:
         stale one from an earlier `make demo`) can never switch the map type
         under another tab, nor send a maze click to the terrain maps.
         """
+        if name == "model":
+            # one switch for the maze board and the drawing board (WarCraft has its own encoder)
+            self.maze.set_model(str(arg))
+            if self.draw is not None:
+                if self.draw.planner is not self.maze.planner:
+                    self.draw.planner = self.maze.planner
+                    self.draw.result = None  # computed by the other model
+                    self.draw.message = f"Now using the {MODELS[self.maze.model].lower()}: press Run to plan with it."
+                else:
+                    self.draw.message = self.maze.message
+            return mode or self.mode
         if name == "mode":
             if arg == "warcraft" and self.warcraft is None:
                 try:
@@ -1103,7 +1203,10 @@ def main() -> int:
     parser.add_argument("--map", type=int, default=0, help="test map to start on")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument("--checkpoint", type=Path, default=None, help="original model's checkpoint (default: the paper's)")
+    parser.add_argument("--rotation-checkpoint", type=Path, default=None,
+                        help="rotation-resistant model's checkpoint (default: rotation_experiment/models/C_seed1234)")
+    parser.add_argument("--model", choices=tuple(MODELS), default="original", help="model in use when the page opens")
     parser.add_argument("--detector", action="store_true",
                         help="show step 12's tamper detector (fitted once, ~1 min, then cached)")
     parser.add_argument("--warcraft", action="store_true", help="open on the WarCraft terrain maps")
@@ -1114,13 +1217,25 @@ def main() -> int:
     args = parser.parse_args()
 
     config.set_global_seeds(args.seed)
-    planner = load_pretrained_neural_astar(checkpoint_path=args.checkpoint)
+    planners, model_note = load_models(args.checkpoint, args.rotation_checkpoint)
+    if model_note:
+        print(model_note, flush=True)
+    planner = planners["original"]
     detector = TamperDetector(planner, seed=args.seed) if args.detector else None
     print("fitting step 5's two surrogates (a few seconds)", flush=True)
     split = load_split("test")
-    explainer = MazeExplainer(planner, split, seed=args.seed)
-    state = DemoState(planner, seed=args.seed, detector=detector, explainer=explainer)
+    try:
+        explainer = MazeExplainer(planner, split, seed=args.seed)
+    except (FileNotFoundError, OSError, KeyError) as error:
+        # step 4's feature library (results/features_*.npz) is regenerated, not versioned
+        explainer = None
+        print(f"surrogate and attribution views off ({error}); build them with "
+              "`python scripts/build_features.py`", flush=True)
+    state = DemoState(planner, seed=args.seed, detector=detector, explainer=explainer,
+                      planners=planners, model_note=model_note)
     state.load_map(args.map)
+    if args.model != "original":
+        state.set_model(args.model)
 
     if args.actions is not None:
         for action in args.actions.split():

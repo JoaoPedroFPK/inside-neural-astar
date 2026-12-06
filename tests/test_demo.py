@@ -281,3 +281,31 @@ def test_draw_board_runs_any_valid_drawing_and_refuses_bad_ones(pretrained_plann
     walled[2, 2] = 0
     assert board.run(walled.tolist(), [2, 2], [0, 15])   # a start on a wall is freed
     assert board.result["grid"][2][2] == 1 and [5, 8] in board.result["neural"]["route"]
+
+def test_model_switch_keeps_the_problem_and_changes_the_planner(pretrained_planner) -> None:
+    """Switching model keeps map, flips and turn; refuses a missing model; the sweep stays original-only."""
+    from scripts.demo import load_models
+
+    planners, note = load_models()
+    if "rotation_resistant" not in planners:
+        pytest.skip(note)
+    st = DemoState(planners["original"], planners=planners)
+    st.load_map(3)
+    cell = next(rc for rc in [(10, 10), (12, 12), (20, 20)] if st.toggle(rc))
+    st.rotate(1)
+    flips, optimum = list(st.flips), st.view["optimal_moves"]
+    st.set_model("rotation_resistant")
+    assert st.model == "rotation_resistant" and st.planner is planners["rotation_resistant"]
+    assert st.flips == flips and st.rotation == 1 and st.view["optimal_moves"] == optimum
+    st.worst("optimality")
+    assert "original model only" in st.message and st.flips == flips
+    st.set_model("original")
+    assert st.planner is planners["original"]
+    assert cell is not None
+    json.dumps(json_safe(snapshot(st)), allow_nan=False)
+
+
+def test_missing_model_is_refused_with_a_note(pretrained_planner) -> None:
+    st = DemoState(pretrained_planner, planners={"original": pretrained_planner}, model_note="not trained")
+    st.set_model("rotation_resistant")
+    assert st.model == "original" and st.message == "not trained"
