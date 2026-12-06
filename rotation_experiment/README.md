@@ -65,7 +65,8 @@ rotation_experiment/
   windows/               one-click .bat files for Windows (conda env "nastar"): run_model_A, train_rotation_resistant, run_demo
   tests/                 unit tests (numpy only)
   results/               configurations, CSVs, reports (.md/.json), figures
-  models/, data/         retrained checkpoints and Model C's data (not versioned)
+  checkpoints/           the rotation-resistant model used in the study (versioned)
+  models/, data/         local training runs and the rotated training data (not versioned)
   NOTES.md               design decisions, results so far, open topics
 ```
 
@@ -119,6 +120,13 @@ On Windows all of this is `windows\run_model_A.bat` (double-click; it runs the o
 With make: `make rotation`.
 
 ## 3. The rotation-resistant model (C)
+
+**The trained model is versioned**: `checkpoints/rotation_resistant.ckpt`
+(1.5 MB, weights only; recipe, data, best epoch and sha256 in
+`checkpoints/rotation_resistant.json`). `run.py --model C`, the analysis and
+the demo use it directly, so nothing below has to be run to use the model.
+A finished local training run (`models/C_seed1234`) takes precedence over it.
+To reproduce it from scratch:
 
 | step | command | time (laptop CPU) |
 |---|---|---|

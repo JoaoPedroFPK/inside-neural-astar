@@ -1,0 +1,12 @@
+{
+  "model": "rotation-resistant Neural A* (key C)",
+  "file": "rotation_resistant.ckpt",
+  "sha256": "3b3cdbb42c8188fb5b0d30ce23280aae2ab3187d9386244f3cb83d01eea6a7b4",
+  "recipe": "authors' neural-astar/scripts/train.py with scripts/config/train.yaml, unchanged: seed 1234, 50 epochs, batch 100, RMSprop lr 1e-3, Tmax 0.25, CNN encoder depth 4, input m+, checkpoint = best validation h_mean",
+  "data": "mazes_032_moore_c8 with train (800) and valid (100) maps in all four quarter turns (3200 / 400); test maps unchanged and never used in training (rotation_experiment/rotated_dataset.py)",
+  "best_epoch": 49,
+  "global_step": 1600,
+  "training_seconds": 3593.5,
+  "trained_on": "2026-12-04, CPU",
+  "load": "src.planner.load_pretrained_neural_astar(checkpoint_path='rotation_experiment/checkpoints/rotation_resistant.ckpt')"
+}

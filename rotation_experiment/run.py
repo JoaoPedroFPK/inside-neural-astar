@@ -94,16 +94,16 @@ def default_out(planner: str, model: str = "A") -> Path:
 
 
 def model_checkpoint(model: str, seed: int):
-    """Checkpoint (directory) of a model: A = upstream's, B/C = ``rotation_experiment/train.py``'s."""
+    """Checkpoint of a model: A = upstream's; B/C = a finished ``train.py`` run, else (C) the versioned one."""
     if model == "A":
         return None  # load_pretrained_neural_astar's default
-    from rotation_experiment.train import find_checkpoint, is_complete, model_dir
+    from rotation_experiment.train import model_dir, resolve_checkpoint
 
-    directory = model_dir(model, seed)
-    if not is_complete(directory):
-        raise SystemExit(f"Model {model} has no finished training run under {directory}: "
+    checkpoint = resolve_checkpoint(model, seed)
+    if checkpoint is None:
+        raise SystemExit(f"Model {model} has no finished training run under {model_dir(model, seed)}: "
                          f"run rotation_experiment/train.py --model {model}")
-    return find_checkpoint(directory)
+    return checkpoint
 
 
 def rel(path: Path) -> str:

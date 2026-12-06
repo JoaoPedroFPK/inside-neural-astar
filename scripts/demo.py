@@ -239,12 +239,12 @@ def load_models(original_checkpoint: Optional[Path] = None,
     note = ""
     try:
         if rotation_checkpoint is None:
-            from rotation_experiment.train import find_checkpoint, is_complete, model_dir
+            # a local training run if there is one, else the versioned checkpoint
+            from rotation_experiment.train import resolve_checkpoint
 
-            directory = model_dir("C")
-            if not is_complete(directory):
-                raise FileNotFoundError(f"no finished training run under {directory}")
-            rotation_checkpoint = find_checkpoint(directory)
+            rotation_checkpoint = resolve_checkpoint("C")
+            if rotation_checkpoint is None:
+                raise FileNotFoundError("no checkpoint in rotation_experiment/checkpoints or models")
         planners["rotation_resistant"] = load_pretrained_neural_astar(checkpoint_path=rotation_checkpoint)
     except (FileNotFoundError, ImportError, OSError, RuntimeError) as error:
         note = (f"Rotation-resistant model not available ({error}). Train it with "
@@ -1205,7 +1205,8 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--checkpoint", type=Path, default=None, help="original model's checkpoint (default: the paper's)")
     parser.add_argument("--rotation-checkpoint", type=Path, default=None,
-                        help="rotation-resistant model's checkpoint (default: rotation_experiment/models/C_seed1234)")
+                        help="rotation-resistant model's checkpoint (default: a local training run, "
+                             "else rotation_experiment/checkpoints/rotation_resistant.ckpt)")
     parser.add_argument("--model", choices=tuple(MODELS), default="original", help="model in use when the page opens")
     parser.add_argument("--detector", action="store_true",
                         help="show step 12's tamper detector (fitted once, ~1 min, then cached)")

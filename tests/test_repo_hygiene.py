@@ -139,12 +139,16 @@ def test_no_build_artifacts_are_tracked() -> None:
     listing = subprocess.run(
         ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.split()
+    # The one deliberate exception: the rotation-resistant model used in the
+    # study (weights only, no training logs; provenance in its .json).
+    allowed = {"rotation_experiment/checkpoints/rotation_resistant.ckpt"}
     offenders = [
         name
         for name in listing
-        if name.startswith("results/models/")
-        or name.endswith((".ckpt", ".npz", ".parquet"))
-        or ".tfevents." in name
+        if name not in allowed
+        and (name.startswith("results/models/")
+             or name.endswith((".ckpt", ".npz", ".parquet"))
+             or ".tfevents." in name)
     ]
     assert not offenders, f"build artifacts are tracked: {offenders[:5]}"
 

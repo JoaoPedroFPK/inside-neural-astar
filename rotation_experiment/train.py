@@ -51,6 +51,9 @@ UPSTREAM_DATASET = "planning-datasets/data/mpd/mazes_032_moore_c8"
 ROTATED_DATASET = HERE / "data" / "mazes_032_moore_c8_rot4"
 #: upstream's train.yaml seed
 UPSTREAM_SEED = 1234
+#: the rotation-resistant model as trained for the study, versioned so it can be
+#: used without retraining (provenance and sha256 in rotation_resistant.json)
+SHIPPED_ROTATION_RESISTANT = HERE / "checkpoints" / "rotation_resistant.ckpt"
 
 
 def model_dir(model: str, seed: int = UPSTREAM_SEED, tag: str = "") -> Path:
@@ -76,6 +79,21 @@ def is_complete(directory: Path) -> bool:
         return False
     run = json.loads(record.read_text())
     return run.get("returncode") == 0 and find_checkpoint(directory) is not None
+
+
+def resolve_checkpoint(model: str, seed: int = UPSTREAM_SEED) -> Path | None:
+    """The checkpoint to use for a model: a finished local training run, else the versioned one.
+
+    A local run (``models/<model>_seed<seed>``) wins, so retraining replaces the
+    shipped model; for the rotation-resistant model (``C``) the versioned file
+    is the fallback. ``None`` when neither exists.
+    """
+    directory = model_dir(model, seed)
+    if is_complete(directory):
+        return find_checkpoint(directory)
+    if model == "C" and seed == UPSTREAM_SEED and SHIPPED_ROTATION_RESISTANT.exists():
+        return SHIPPED_ROTATION_RESISTANT
+    return None
 
 
 def rel_to_submodule(path: Path) -> str:
